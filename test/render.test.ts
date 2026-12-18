@@ -9,7 +9,7 @@ import { renderHeatStrip } from '../src/render/heatStrip'
 import { renderLabel } from '../src/render/labelGraphic'
 import { renderLineChart, renderStripeChart } from '../src/render/lineAndStripe'
 import { renderPieChart } from '../src/render/pieChart'
-import { renderNodeLayers, renderNodeSvg } from '../src/render/renderNode'
+import { placeSlot, renderNodeLayers, renderNodeSvg } from '../src/render/renderNode'
 import { estimateMetrics, setTextMeasurer } from '../src/render/text'
 import { parseSpec } from '../src/spec/parseSpec'
 import type { StyleReader } from '../src/style/slotSources'
@@ -346,6 +346,60 @@ describe('renderNodeLayers', () => {
   })
 })
 
+describe('custom graphics position and size', () => {
+  const pos = (graphics: string, entity: string, mx = 0, my = 0) => ({
+    JUSTIFICATION: 'center',
+    MARGIN_X: mx,
+    MARGIN_Y: my,
+    ENTITY_ANCHOR: entity,
+    GRAPHICS_ANCHOR: graphics,
+  })
+  const slots = (first: { size: number; position: object }) =>
+    [first, ...Array(8).fill({ size: 50, position: pos('C', 'C') })]
+
+  it('fills the node less its border when locked to the node', () => {
+    const p = placeSlot(1, 'barchart', { box, borderWidth: 4, layout: { fitted: true, slots: slots({ size: 20, position: pos('C', 'C') }) } })
+    expect(p).toEqual({ box: { width: 96, height: 46 }, dx: 0, dy: 0 })
+  })
+
+  it('uses the Size square when not locked to the node', () => {
+    const p = placeSlot(1, 'barchart', { box, layout: { fitted: false, slots: slots({ size: 20, position: pos('C', 'C') }) } })
+    expect(p?.box).toEqual({ width: 20, height: 20 })
+  })
+
+  it('moves by desktop\'s anchor formula, plus margins', () => {
+    // Graphics anchor N moves down by half the node; entity anchor S down by half the graphic.
+    const p = placeSlot(1, 'piechart', {
+      box,
+      layout: { fitted: false, slots: slots({ size: 20, position: pos('N', 'S', 3, -1) }) },
+    })
+    expect(p).toEqual({ box: { width: 20, height: 20 }, dx: 3, dy: 25 + 10 - 1 })
+    const ne = placeSlot(1, 'piechart', { box, layout: { fitted: false, slots: slots({ size: 20, position: pos('SW', 'NE') }) } })
+    expect(ne).toMatchObject({ dx: 50 + 10, dy: -25 - 10 })
+  })
+
+  it('keeps gradients centered but sized', () => {
+    const p = placeSlot(1, 'radgrad', { box, layout: { fitted: false, slots: slots({ size: 20, position: pos('N', 'S', 5, 5) }) } })
+    expect(p).toEqual({ box: { width: 20, height: 20 }, dx: 0, dy: 0 })
+  })
+
+  it('fills the node on hosts that send no layout', () => {
+    expect(placeSlot(3, 'barchart', { box })).toEqual({ box, dx: 0, dy: 0 })
+  })
+
+  it('draws a small, moved chart where the slot says, with room for it', () => {
+    const [layer] = renderNodeLayers(
+      [{ slot: 1, spec: parseSpec('piechart: valuelist="1,1" showlabels=false')! }],
+      {},
+      { box, layout: { fitted: false, slots: slots({ size: 20, position: pos('N', 'S') }) } },
+    )
+    // Moved down 35: the 20-unit pie spans y 25..45, past the node's bottom (25).
+    expect(layer.svg).toContain('<g transform="translate(0 35)">')
+    expect(layer.overflow.bottom).toBeCloseTo(20, 0)
+    expect(layer.overflow.top).toBe(0)
+  })
+})
+
 describe('render hook', () => {
   /** The single-image form of a hook result. */
   const one = (r: unknown) => r as { image: string; containment: string } | null
@@ -399,6 +453,24 @@ describe('render hook', () => {
     expect(grad.clip).toBe('node')
     expect(label.clip).toBe('none')
     expect(label.overflow!.bottom).toBeGreaterThan(0)
+  })
+
+  it('uses the layout and border width the host sends', () => {
+    const { hook } = createRenderer(style({ nodeImageChart1: { column: 'c' } }), { layered: true })
+    const out = hook({
+      networkId: 'n',
+      nodeId: '1',
+      attributes: { c: 'stripechart: colorlist="red,blue"' },
+      width: 100,
+      height: 50,
+      borderWidth: 10,
+      customGraphics: {
+        fitted: true,
+        slots: Array(9).fill({ size: 50, position: { ENTITY_ANCHOR: 'C', GRAPHICS_ANCHOR: 'C' } }),
+      },
+    }) as { image: string }
+    // Stripes span the node less its border: 90 wide, from x -45.
+    expect(out.image).toContain('<rect x="-45" y="-20" width="45" height="40"')
   })
 
   it('reads the style again only after invalidate', () => {

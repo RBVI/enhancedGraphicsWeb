@@ -39,9 +39,18 @@ Spec sources: passthrough mappings on `nodeImageChart1`..`9`. Defaults and
 bypasses are read too, but Cytoscape Web currently refuses to store a string in
 a custom-graphics default or bypass, so in practice only mappings reach the app.
 
-Not handled yet: the custom-graphics position (`nodeImageChartPositionN`) and
-size (`nodeImageChartSizeN`), so every graphic fills the node box. Desktop
-also subtracts the node's border width from that box.
+### Size and position
+
+Each slot is sized and placed as on desktop. With "Lock Size to Node" on (the
+default), a graphic is the node's box less its border; with it off, it is
+its slot's Size (`nodeImageChartSizeN`) square. It then moves by its slot's
+Position (`nodeImageChartPositionN`): anchors and margins, using desktop's
+formula. Gradients stay centered but keep their size, as in Desktop 3.10.5.
+`label` graphics place their text against the whole node, as desktop's do.
+
+The host resolves these per node, including mapped values, and sends them
+with each request when its `nodeGraphics.features` include
+`customGraphicsLayout`. Other hosts get every graphic filling the node box.
 
 ## Differences from desktop
 

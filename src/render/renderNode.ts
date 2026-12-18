@@ -37,7 +37,102 @@ export const SUPPORTED_TYPES: ReadonlySet<string> = new Set([
   'stripechart',
 ])
 
-const renderOne = (s: SlotSpec, row: Row, box: Box): Fragment | null => {
+/** A slot's Size and Position at a node, as the host resolves them. */
+export interface SlotLayout {
+  readonly size: number
+  readonly position: {
+    readonly MARGIN_X?: number
+    readonly MARGIN_Y?: number
+    readonly ENTITY_ANCHOR?: string
+    readonly GRAPHICS_ANCHOR?: string
+  }
+}
+
+/** What the host says about the node being drawn. */
+export interface NodeContext {
+  /** The node's width and height. */
+  readonly box: Box
+  readonly borderWidth?: number
+  /** Absent on hosts without the 'customGraphicsLayout' feature: every slot fills the node. */
+  readonly layout?: { readonly fitted: boolean; readonly slots: readonly SlotLayout[] }
+}
+
+/** Each anchor's displacement as a fraction of a box, from Desktop's CustomGraphicsPositionCalculator. */
+const DISPLACEMENT: Readonly<Record<string, readonly [number, number]>> = {
+  C: [0, 0],
+  N: [0, -0.5],
+  NW: [-0.5, -0.5],
+  NE: [0.5, -0.5],
+  S: [0, 0.5],
+  SW: [-0.5, 0.5],
+  SE: [0.5, 0.5],
+  W: [-0.5, 0],
+  E: [0.5, 0],
+}
+const displacement = (anchor: string | undefined) => DISPLACEMENT[anchor ?? 'C'] ?? DISPLACEMENT.C
+
+const isGradient = (type: string) => type === 'lingrad' || type === 'radgrad'
+
+/** Where one slot's graphic draws: its box, and its center's offset from the node's. */
+export interface SlotPlacement {
+  readonly box: Box
+  readonly dx: number
+  readonly dy: number
+}
+
+/**
+ * Desktop's CustomGraphicsInfo layout. Locked to the node ("fitted"), a
+ * graphic is the node's box less its border; otherwise it is its Size square.
+ * It then moves by `-d(GRAPHICS_ANCHOR) * node size + d(ENTITY_ANCHOR) *
+ * graphic size + margin` (Desktop's naming, as Cytoscape Web reads it).
+ * Gradients stay centered, as in Desktop 3.10.5, but keep their size.
+ */
+export const placeSlot = (slot: number, type: string, ctx: NodeContext): SlotPlacement | null => {
+  const { width, height } = ctx.box
+  const layout = ctx.layout
+  const s = layout?.slots[slot - 1]
+  const fitted = layout?.fitted ?? true
+  const border = Math.max(0, ctx.borderWidth ?? 0)
+  const box = fitted
+    ? { width: width - border, height: height - border }
+    : { width: s?.size ?? width, height: s?.size ?? height }
+  if (!(box.width > 0 && box.height > 0)) return null
+  if (s === undefined || isGradient(type)) return { box, dx: 0, dy: 0 }
+  const [gx, gy] = displacement(s.position.GRAPHICS_ANCHOR)
+  const [ex, ey] = displacement(s.position.ENTITY_ANCHOR)
+  return {
+    box,
+    dx: -gx * width + ex * box.width + (Number(s.position.MARGIN_X) || 0),
+    dy: -gy * height + ey * box.height + (Number(s.position.MARGIN_Y) || 0),
+  }
+}
+
+/** Shift a fragment drawn about (0,0) so it is centered at (dx, dy). */
+const shifted = (f: Fragment, dx: number, dy: number, box: Box): Fragment => {
+  if (dx === 0 && dy === 0) return f
+  const e = f.extent ?? boxRect(box)
+  return {
+    ...f,
+    body: `<g transform="translate(${num(dx)} ${num(dy)})">${f.body}</g>`,
+    extent: { x: e.x + dx, y: e.y + dy, width: e.width, height: e.height },
+  }
+}
+
+const renderOne = (s: SlotSpec, row: Row, ctx: NodeContext): Fragment | null => {
+  const place = placeSlot(s.slot, s.spec.type, ctx)
+  if (place === null) return null
+  // Desktop's Label positions its text against the whole node.
+  const box = s.spec.type === 'label' ? ctx.box : place.box
+  const f = renderType(s, row, box)
+  if (f === null) return null
+  const placed = shifted(f, place.dx, place.dy, box)
+  // A graphic smaller than the node, or moved off it, reaches only as far as its own box.
+  return placed.extent === undefined && (place.box.width !== ctx.box.width || place.box.height !== ctx.box.height)
+    ? { ...placed, extent: boxRect(place.box) }
+    : placed
+}
+
+const renderType = (s: SlotSpec, row: Row, box: Box): Fragment | null => {
   const id = `eg${s.slot}`
   const { args } = s.spec
   switch (s.spec.type) {
@@ -103,13 +198,17 @@ const layerSvg = (fragments: readonly Fragment[], box: Box, o: Overflow): string
   )
 }
 
-const renderFragments = (specs: readonly SlotSpec[], row: Row, box: Box): Fragment[] => {
-  if (!(box.width > 0 && box.height > 0)) return []
+const renderFragments = (specs: readonly SlotSpec[], row: Row, ctx: NodeContext): Fragment[] => {
+  if (!(ctx.box.width > 0 && ctx.box.height > 0)) return []
   return [...specs]
     .sort((a, b) => a.slot - b.slot)
-    .map((s) => renderOne(s, row, box))
+    .map((s) => renderOne(s, row, ctx))
     .filter((f): f is Fragment => f !== null)
 }
+
+/** A bare node box, for callers with nothing else to say about the node. */
+const contextOf = (boxOrCtx: Box | NodeContext): NodeContext =>
+  'box' in boxOrCtx ? boxOrCtx : { box: boxOrCtx }
 
 /**
  * The node's graphics as host layers. Slots next to each other that desktop
@@ -117,9 +216,15 @@ const renderFragments = (specs: readonly SlotSpec[], row: Row, box: Box): Fragme
  * and everything else is drawn whole, with room for whatever reaches past the
  * node.
  */
-export const renderNodeLayers = (specs: readonly SlotSpec[], row: Row, box: Box): NodeLayer[] => {
+export const renderNodeLayers = (
+  specs: readonly SlotSpec[],
+  row: Row,
+  node: Box | NodeContext,
+): NodeLayer[] => {
+  const ctx = contextOf(node)
+  const box = ctx.box
   const groups: { clip: 'node' | 'none'; fragments: Fragment[] }[] = []
-  for (const f of renderFragments(specs, row, box)) {
+  for (const f of renderFragments(specs, row, ctx)) {
     const clip = f.clip ?? 'none'
     const last = groups[groups.length - 1]
     if (last !== undefined && last.clip === clip) last.fragments.push(f)
@@ -135,7 +240,12 @@ export const renderNodeLayers = (specs: readonly SlotSpec[], row: Row, box: Box)
  * The node's graphics as one SVG of the node box, for hosts without layers or
  * overflow: anything past the node is cut off.
  */
-export const renderNodeSvg = (specs: readonly SlotSpec[], row: Row, box: Box): string | null => {
-  const fragments = renderFragments(specs, row, box)
-  return fragments.length === 0 ? null : layerSvg(fragments, box, NO_OVERFLOW)
+export const renderNodeSvg = (
+  specs: readonly SlotSpec[],
+  row: Row,
+  node: Box | NodeContext,
+): string | null => {
+  const ctx = contextOf(node)
+  const fragments = renderFragments(specs, row, ctx)
+  return fragments.length === 0 ? null : layerSvg(fragments, ctx.box, NO_OVERFLOW)
 }

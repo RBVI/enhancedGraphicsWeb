@@ -1,7 +1,14 @@
 // The node-graphics render hook: for each node the host asks about, find its
 // enhancedGraphics specs and draw them as one SVG.
 
-import { renderNodeLayers, renderNodeSvg, SUPPORTED_TYPES, type Overflow } from './render/renderNode'
+import {
+  renderNodeLayers,
+  renderNodeSvg,
+  SUPPORTED_TYPES,
+  type NodeContext,
+  type Overflow,
+  type SlotLayout,
+} from './render/renderNode'
 import { readSlotSources, specsForNode, type SlotSource, type StyleReader } from './style/slotSources'
 import type { Row } from './spec/chartData'
 
@@ -12,6 +19,9 @@ export interface HookRequest {
   readonly attributes: Row
   readonly width?: number
   readonly height?: number
+  /** Hosts with the 'customGraphicsLayout' feature also send these. */
+  readonly borderWidth?: number
+  readonly customGraphics?: { readonly fitted: boolean; readonly slots: readonly SlotLayout[] }
 }
 
 export interface HookImage {
@@ -65,16 +75,20 @@ export const createRenderer = (
         SUPPORTED_TYPES.has(s.spec.type),
       )
       if (specs.length === 0) return null
-      const box = {
-        width: req.width ?? DEFAULT_SIZE.width,
-        height: req.height ?? DEFAULT_SIZE.height,
+      const node: NodeContext = {
+        box: {
+          width: req.width ?? DEFAULT_SIZE.width,
+          height: req.height ?? DEFAULT_SIZE.height,
+        },
+        borderWidth: req.borderWidth,
+        layout: req.customGraphics,
       }
       // 'inside' keeps the node border drawn on top, as on desktop.
       if (!options.layered) {
-        const svg = renderNodeSvg(specs, req.attributes, box)
+        const svg = renderNodeSvg(specs, req.attributes, node)
         return svg === null ? null : { image: svg, fit: 'contain', containment: 'inside' }
       }
-      const layers: HookImage[] = renderNodeLayers(specs, req.attributes, box).map((l) => ({
+      const layers: HookImage[] = renderNodeLayers(specs, req.attributes, node).map((l) => ({
         image: l.svg,
         fit: 'contain',
         containment: 'inside',
