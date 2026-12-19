@@ -30,6 +30,8 @@ export interface HookImage {
   readonly containment: 'inside'
   readonly clip?: 'node' | 'none'
   readonly overflow?: Overflow
+  /** Its custom graphics slot, for hosts that stack several apps' images. */
+  readonly order?: number
 }
 
 export interface RendererOptions {
@@ -86,7 +88,8 @@ export const createRenderer = (
       // 'inside' keeps the node border drawn on top, as on desktop.
       if (!options.layered) {
         const svg = renderNodeSvg(specs, req.attributes, node)
-        return svg === null ? null : { image: svg, fit: 'contain', containment: 'inside' }
+        const order = Math.min(...specs.map((s) => s.slot))
+        return svg === null ? null : { image: svg, fit: 'contain', containment: 'inside', order }
       }
       const layers: HookImage[] = renderNodeLayers(specs, req.attributes, node).map((l) => ({
         image: l.svg,
@@ -94,6 +97,7 @@ export const createRenderer = (
         containment: 'inside',
         clip: l.clip,
         overflow: l.overflow,
+        order: l.order,
       }))
       if (layers.length === 0) return null
       return layers.length === 1 ? layers[0] : layers

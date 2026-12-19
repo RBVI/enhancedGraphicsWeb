@@ -164,6 +164,11 @@ export interface NodeLayer {
   readonly svg: string
   readonly clip: 'node' | 'none'
   readonly overflow: Overflow
+  /**
+   * The lowest custom graphics slot in the layer, so the host can stack it
+   * among other apps' images as desktop stacks slots.
+   */
+  readonly order: number
 }
 
 /** Round up to a quarter unit, so tiny changes in text size don't change the image. */
@@ -202,7 +207,10 @@ const renderFragments = (specs: readonly SlotSpec[], row: Row, ctx: NodeContext)
   if (!(ctx.box.width > 0 && ctx.box.height > 0)) return []
   return [...specs]
     .sort((a, b) => a.slot - b.slot)
-    .map((s) => renderOne(s, row, ctx))
+    .map((s): Fragment | null => {
+      const f = renderOne(s, row, ctx)
+      return f === null ? null : { ...f, slot: s.slot }
+    })
     .filter((f): f is Fragment => f !== null)
 }
 
@@ -232,7 +240,12 @@ export const renderNodeLayers = (
   }
   return groups.map(({ clip, fragments }) => {
     const overflow = clip === 'none' ? overflowFor(fragments, box) : NO_OVERFLOW
-    return { svg: layerSvg(fragments, box, overflow), clip, overflow }
+    return {
+      svg: layerSvg(fragments, box, overflow),
+      clip,
+      overflow,
+      order: fragments[0].slot ?? 0,
+    }
   })
 }
 

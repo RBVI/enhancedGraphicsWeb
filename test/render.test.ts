@@ -338,6 +338,8 @@ describe('renderNodeLayers', () => {
       'label: label="a"',
     ])
     expect(ls.map((l) => l.clip)).toEqual(['node', 'none'])
+    // Each layer carries its lowest slot, for hosts stacking other apps' images.
+    expect(ls.map((l) => l.order)).toEqual([1, 2])
     expect(ls[0].overflow).toEqual({ top: 0, right: 0, bottom: 0, left: 0 })
   })
 

@@ -62,6 +62,8 @@ export interface Fragment {
   readonly body: string
   readonly extent?: Rect | null
   readonly clip?: 'node' | 'none'
+  /** The custom graphics slot (1-9) it was drawn for. */
+  readonly slot?: number
 }
 
 /** Fixed precision keeps output stable, so the host can skip unchanged images. */
